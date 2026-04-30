@@ -1,0 +1,220 @@
+---
+title: "Lifetime loss from individual level mortality data"
+subtitle: "using Mexican mortality data and life tables from the UN"
+author: "Tino Schneidewind"
+date: "`r format(Sys.time(), '%d %B %Y')`"
+output:
+  pdf_document:
+    toc: yes
+    latex_engine: xelatex
+  html_document:
+    df_print: paged
+    toc: yes
+    toc_float: yes
+  word_document:
+    toc: yes
+mainfont: Arial
+urlcolor: blue
+#bibliography: biblio.bib
+editor_options:
+  chunk_output_type: console
+---
+
+```{r setup, include=FALSE}
+# LIMIT TO THE NUMBER OF OUTPUT LINES
+library(knitr)
+hook_output = knit_hooks$get("output")
+knit_hooks$set(output = function(x, options) {
+    if (!is.null(n <- options$out.lines)) {
+        x = unlist(stringr::str_split(x, "\n"))
+        if (length(x) > n) {
+            # truncate the output
+            x = c(head(x, n), "....\n")
+        }
+        x = paste(x, collapse = "\n")  # paste first n lines together
+    }
+    hook_output(x, options)
+})
+
+knitr::opts_chunk$set(echo=TRUE, out.lines=20, fig.align='center', cache=FALSE)
+```
+
+------------------------------------------------------------------------
+
+> This document present the process to convert mortality data into lifetime loss timeseries data (epidemiological outcome Years of Life Lost YLL). For this, highly sensitive individual-level mortality is necessary.
+
+------------------------------------------------------------------------
+
+Lifetime loss is a more representative perspective on the mortality burden to society. By merging individual-level mortality data with age and sex-specific remaining life expectancies, we can create a timeseries of lifetime loss. Remaining life expectancies are age and sex-specific estimates of the amount of time an individual is expected to live. Therefore, remaining life expactancies are an adequate representation of the Years of Life that each individual has Lost from their life.
+
+The mortality data used in this example is from Mexico City in Mexico from 2023, and can be accessed [here](http://www.dgis.salud.gob.mx/contenidos/basesdedatos/da_defunciones_gobmx.html). The life tables with age-specific remaining life expectancies can be either provided by national institutes or accessed via the [UN population database](https://population.un.org/dataportal/data/indicators/76/locations/484/start/2023/end/2023/table/pivotbylocation?df=5652e277-5552-47c7-a013-5080c75e6fad). 
+
+```{r, eval = F, echo = F}
+rmarkdown::render("YLL_calculation.rmd")
+```
+
+```{r packages, echo = T, message=FALSE, warning=FALSE}
+# packages
+library(tidyverse);library(cowplot)
+```
+
+\newpage
+
+## 1. Data
+
+```{r data, echo = T, message=FALSE, warning=FALSE}
+# read and clean up raw UN life table data
+life_table_data <- read.csv("life_table.csv") |>
+  
+  # select relevant columns and rename and convert
+  dplyr::select(Time, Age, Sex, Value) |>
+  
+  # rename columns
+  rename(year_death = "Time", age_death = "Age", remaining_LE = "Value", sex = "Sex") |>
+  
+  # convert variables
+  mutate(age_death = as.numeric(age_death),
+         sex = ifelse(sex == "Male", 1, 2)) |>
+  na.omit()
+
+# load individual-level mortality data
+mortality_data <- read_csv("mortality_data.csv", show_col_types = FALSE)
+```
+
+
+```{r data_table, echo = F, message=FALSE, warning=FALSE, }
+kable(mortality_data[1:10,], digits = 1, caption = "Sample of the mortality data")
+kable(life_table_data[1:10,], digits = 1, caption = "Sample of the life table")
+```
+
+
+```{r data_plots, echo = F, message=FALSE, warning=FALSE, fig.width=6, fig.height=2.5, }
+remaining_LE_plot <- ggplot(data = life_table_data, aes(x = age_death, y = remaining_LE)) +
+  geom_point(aes(color = factor(sex), fill = factor(sex)),
+             shape = 21, size = 1, alpha = 0.65, stroke = 0.3, show.legend = F) +
+  scale_color_manual(values = c("1" = "#185FA5", "2" = "#D4537E"),
+                     labels = c("1" = "Male", "2" = "Female"),
+                     name   = NULL) +
+  scale_fill_manual(values = c("1" = "#378ADD", "2" = "#ED93B1"),
+                    labels = c("1" = "Male", "2" = "Female"),
+                    name   = NULL) +
+  labs(x = "Age at death (years)", y = "Remaining life expectancy (years)", title = "Sex-specific remaining life expectancies") +
+  theme_minimal(base_size = 13) +
+  theme(legend.position        = c(0.95, 0.985),
+        legend.justification   = c("right", "top"),
+        legend.background      = element_blank(),
+        legend.margin          = margin(5, 8, 5, 8),
+        legend.key.size        = unit(0.55, "cm"),
+        text                   = element_text(size = 7),
+        axis.title             = element_text(color = "grey30"),
+        axis.text              = element_text(color = "grey40"),
+        axis.line              = element_line(color = "grey70", linewidth = 0.4),
+        panel.grid.major       = element_line(color = "grey92", linewidth = 0.35),
+        panel.grid.minor       = element_blank(),
+        plot.margin            = margin(12, 16, 10, 12))
+       
+mortality_plot <- ggplot(data = mortality_data |> group_by(date, sex) |> summarise(deaths = n()),
+                         aes(x = date, y = deaths)) + 
+  geom_point(aes(color = factor(sex), fill = factor(sex)),
+             shape = 21, size = 1, alpha = 0.65, stroke = 0.3) +
+  scale_color_manual(values = c("1" = "#185FA5", "2" = "#D4537E"),
+                     labels = c("1" = "Male", "2" = "Female"),
+                     name   = NULL) +
+  scale_fill_manual(values = c("1" = "#378ADD", "2" = "#ED93B1"),
+                    labels = c("1" = "Male", "2" = "Female"),
+                    name   = NULL) +  
+  labs(x = "Date", y = "Deaths (n)", title = "Death counts per day") +
+  theme_minimal(base_size = 13) +
+  theme(legend.position        = c(0.32, 0.30),
+        legend.justification   = c("right", "top"),
+        legend.background      = element_blank(),
+        legend.margin          = margin(5, 8, 5, 8),
+        legend.key.size        = unit(0.55, "cm"),
+        text                   = element_text(size = 7),
+        axis.title             = element_text(color = "grey30"),
+        axis.text              = element_text(color = "grey40"),
+        axis.line              = element_line(color = "grey70", linewidth = 0.4),
+        panel.grid.major       = element_line(color = "grey92", linewidth = 0.35),
+        panel.grid.minor       = element_blank(),
+        plot.margin            = margin(12, 16, 10, 12))
+
+plot_grid(mortality_plot, remaining_LE_plot, ncol = 2)
+```
+
+\newpage
+
+## 2. Years of Life Lost calculation
+
+To calculate lifetime loss, we assign each death their sex and age-specific remaining life expectancy and then aggregate the data to a daily variable to achieve a timeseries format. 
+
+```{r YLL_calc, , message=FALSE, warning=FALSE}
+# assign remaining life expectancies and summarise them
+YLL_data <- mortality_data |>
+  
+  # join datasets
+  left_join(life_table_data, by = c("sex", "age_death", "year_death")) |>
+  
+  # summarise the remaining life expectancies by sex and date
+  group_by(date, sex) |>
+  summarise(YLL = sum(remaining_LE, na.rm = T))
+```
+
+```{r YLL_table, echo=F, message=FALSE, warning=FALSE}
+kable(YLL_data[1:10,], digits = 1, caption = "Sample of the lifetime loss timeseries data")
+```
+
+```{r YLL_plots, echo = F, message=FALSE, warning=FALSE, fig.width=6, fig.height=2.5, }
+distr_plot <-  ggplot(data = YLL_data |> 
+                        mutate(sex = factor(ifelse(sex == 1, "Male", "Female"))), 
+                      aes(y = YLL, x = sex)) +
+  geom_boxplot(aes(color = factor(sex), fill = factor(sex)),
+             shape = 21, size = 0.5, alpha = 0.65, show.legend = F) +
+  scale_color_manual(values = c("Male" = "#185FA5", "Female" = "#D4537E"),
+                     labels = c("Male" = "Male", "Female" = "Female"),
+                     name   = NULL) +
+  scale_fill_manual(values = c("Male" = "#378ADD", "Female" = "#ED93B1"),
+                    labels = c("Male" = "Male", "Female" = "Female"),
+                    name   = NULL) +
+  labs(x = "Sex", y = "Years of Life Lost (years)", title = "Distribution of Years of Life Lost") +
+  theme_minimal(base_size = 13) +
+  theme(legend.position        = c(0.95, 0.985),
+        legend.justification   = c("right", "top"),
+        legend.background      = element_blank(),
+        legend.margin          = margin(5, 8, 5, 8),
+        legend.key.size        = unit(0.55, "cm"),
+        text                   = element_text(size = 7),
+        axis.title             = element_text(color = "grey30"),
+        axis.text              = element_text(color = "grey40"),
+        axis.line              = element_line(color = "grey70", linewidth = 0.4),
+        panel.grid.major       = element_line(color = "grey92", linewidth = 0.35),
+        panel.grid.minor       = element_blank(),
+        plot.margin            = margin(12, 16, 10, 12))
+       
+YLL_plot <- ggplot(data = YLL_data, aes(x = date, y = YLL)) + 
+  geom_point(aes(color = factor(sex), fill = factor(sex)),
+             shape = 21, size = 1, alpha = 0.65, stroke = 0.3) +
+  scale_color_manual(values = c("1" = "#185FA5", "2" = "#D4537E"),
+                     labels = c("1" = "Male", "2" = "Female"),
+                     name   = NULL) +
+  scale_fill_manual(values = c("1" = "#378ADD", "2" = "#ED93B1"),
+                    labels = c("1" = "Male", "2" = "Female"),
+                    name   = NULL) +  
+  labs(x = "Date", y = "Years of Life Lost (years)", title = "Years of life lost per day") +
+  theme_minimal(base_size = 13) +
+  theme(legend.position        = c(0.32, 0.28),
+        legend.justification   = c("right", "top"),
+        legend.background      = element_blank(),
+        legend.margin          = margin(5, 8, 5, 8),
+        legend.key.size        = unit(0.55, "cm"),
+        text                   = element_text(size = 7),
+        axis.title             = element_text(color = "grey30"),
+        axis.text              = element_text(color = "grey40"),
+        axis.line              = element_line(color = "grey70", linewidth = 0.4),
+        panel.grid.major       = element_line(color = "grey92", linewidth = 0.35),
+        panel.grid.minor       = element_blank(),
+        plot.margin            = margin(12, 16, 10, 12))
+
+plot_grid(YLL_plot, distr_plot, ncol = 2)
+```
+
+This timeseries data can now be used in epidemiological analyses to determine the association with exposures such as temperature. 
